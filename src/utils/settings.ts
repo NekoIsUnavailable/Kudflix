@@ -55,6 +55,8 @@ const DEFAULT_SETTINGS: Settings = {
   discordRpcEnabled: true,
   discordActivityStyle: 'watching' as const,
   watchOnlineNav: 'text' as const,
+  appIcon: 'default' as const,
+  hideHeaderIcon: false,
 };
 
 export function loadSettings(): Settings {
@@ -109,6 +111,8 @@ export function loadSettings(): Settings {
               : parsed.watchOnlineAsIcon
                 ? 'icon'
                 : 'text',
+        appIcon: parsed.appIcon === 'alternate' ? 'alternate' : 'default',
+        hideHeaderIcon: parsed.hideHeaderIcon === true,
       };
     }
 

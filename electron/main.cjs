@@ -1,9 +1,8 @@
-const { app, BrowserWindow, ipcMain, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { MpvController } = require('./mpvController.cjs');
 const { probeMediaAudio, probeMediaDuration, probeTracks, findSubtitleFiles } = require('./mediaUtils.cjs');
-const { PlayerWindows, TITLE_STRIP_HEIGHT } = require('./playerWindows.cjs');
 const { LibraryWatcher } = require('./libraryWatcher.cjs');
 const appIcon = require('./appIcon.cjs');
 const { discordRpc } = require('./discordRpc.cjs');
@@ -12,7 +11,6 @@ const { searchOnline } = require('./onlineSearch.cjs');
 const isDev = !app.isPackaged;
 
 let mainWindow = null;
-let playerWindows = null;
 let playerSession = null;
 const mpvController = new MpvController();
 
@@ -45,8 +43,56 @@ const libraryWatcher = new LibraryWatcher(
   },
 );
 
+function sendToRenderer(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+
+/**
+ * Playback happens inside mainWindow. The window is transparent, mpv draws into
+ * it as a child HWND via --wid, and while playing the renderer hides the library
+ * UI so Chromium paints transparent pixels over the video and opaque controls
+ * on top of it. (An opaque window would overwrite the mpv child with grey.)
+ */
+function getVideoHwnd() {
+  if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Main window is not open');
+  const handle = mainWindow.getNativeWindowHandle();
+  return handle.length >= 8 ? handle.readBigInt64LE(0).toString() : String(handle.readInt32LE(0));
+}
+
+// Player fullscreen is our own borderless fullscreen: Electron's setFullScreen
+// is unreliable for transparent windows on Windows (isFullScreen() goes stale,
+// so toggling can't leave it, and bounds aren't restored). Covering the whole
+// monitor with the focused frameless window also makes Windows hide the taskbar.
+let playerFullscreen = false;
+let preFullscreenPlacement = null;
+
+function setPlayerFullscreen(fullscreen) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (fullscreen === playerFullscreen) return playerFullscreen;
+
+  if (fullscreen) {
+    const maximized = mainWindow.isMaximized();
+    preFullscreenPlacement = { bounds: mainWindow.getNormalBounds(), maximized };
+    const display = screen.getDisplayMatching(mainWindow.getBounds());
+    if (maximized) mainWindow.unmaximize();
+    mainWindow.setBounds(display.bounds);
+  } else {
+    const placement = preFullscreenPlacement;
+    preFullscreenPlacement = null;
+    if (placement) {
+      mainWindow.setBounds(placement.bounds);
+      if (placement.maximized) mainWindow.maximize();
+    }
+  }
+
+  playerFullscreen = fullscreen;
+  mainWindow.focus();
+  sendToRenderer('player-fullscreen', fullscreen);
+  return fullscreen;
+}
+
 mpvController.onStateChange = (state) => {
-  playerWindows?.sendToControls('player-state', state);
+  sendToRenderer('player-state', state);
   if (playerSession) {
     discordRpc.updatePlayback(playerSession, state);
   }
@@ -55,33 +101,32 @@ mpvController.onStateChange = (state) => {
 // Allow unmuted autoplay
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
-function getPlayerWindows() {
-  if (!playerWindows) {
-    playerWindows = new PlayerWindows(mainWindow, {
-      isDev,
-      preloadPath: path.join(__dirname, 'preload.cjs'),
-      indexHtmlPath: path.join(__dirname, '../dist/index.html'),
-    });
-    // Closed by the OS (e.g. Alt+F4 on the controls window)
-    playerWindows.onControlsClosed = () => { exitPlayer(null); };
-  }
-  return playerWindows;
+let exiting = false;
+// Closing the window mid-playback first lets the player exit normally, so the
+// final position and the watch-history entry get saved.
+let closeAfterPlayerExit = false;
+let allowClose = false;
+
+function closeMainWindowNow() {
+  allowClose = true;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
 }
 
-let exiting = false;
 async function exitPlayer(payload) {
   if (exiting) return;
   exiting = true;
   try {
+    playerSession = null;
     discordRpc.clear();
     await mpvController.close();
-    playerWindows?.close();
-    playerSession = null;
     if (mainWindow && !mainWindow.isDestroyed()) {
+      setPlayerFullscreen(false);
       mainWindow.webContents.send('player-exited', payload ?? null);
     }
   } finally {
     exiting = false;
+    // Give the renderer a moment to write progress/history before closing.
+    if (closeAfterPlayerExit) setTimeout(closeMainWindowNow, 500);
   }
 }
 
@@ -91,13 +136,13 @@ function createWindow() {
     height: 810,
     minWidth: 800,
     minHeight: 400,
-    backgroundColor: '#141414',
-    titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#141414',
-      symbolColor: '#ffffff',
-      height: TITLE_STRIP_HEIGHT,
-    },
+    // Transparent so mpv's --wid child window shows through during playback.
+    // Electron can't toggle this after creation, and transparent windows can't
+    // use titleBarOverlay, so the caption buttons are drawn by the renderer.
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
@@ -116,14 +161,25 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
-  mainWindow.on('close', () => {
+  mainWindow.on('maximize', () => sendToRenderer('window-maximized', true));
+  mainWindow.on('unmaximize', () => sendToRenderer('window-maximized', false));
+
+  mainWindow.on('close', (event) => {
+    if (playerSession && !allowClose) {
+      event.preventDefault();
+      if (closeAfterPlayerExit) return;
+      closeAfterPlayerExit = true;
+      sendToRenderer('player-request-exit');
+      // Don't let a stuck renderer keep the window open.
+      setTimeout(closeMainWindowNow, 3000);
+      return;
+    }
+    stopWindowDrag();
     mpvController.close();
-    playerWindows?.close();
   });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
-    playerWindows = null;
     libraryWatcher.stop();
   });
 }
@@ -149,12 +205,6 @@ app.whenReady().then(() => {
   discordRpc.init();
   createWindow();
 
-  app.on('browser-window-focus', (_event, window) => {
-    if (window === mainWindow && playerWindows?.isOpen()) {
-      playerWindows.handleMainFocus();
-    }
-  });
-
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -165,6 +215,23 @@ app.on('window-all-closed', function () {
 });
 
 const { dialog, shell } = require('electron');
+
+ipcMain.handle('save-text-file', async (event, payload = {}) => {
+  const parent = BrowserWindow.fromWebContents(event.sender);
+  const result = await dialog.showSaveDialog(parent ?? undefined, {
+    defaultPath: payload.defaultPath || 'export.json',
+    filters: Array.isArray(payload.filters) && payload.filters.length
+      ? payload.filters
+      : [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+  try {
+    fs.writeFileSync(result.filePath, String(payload.content ?? ''), 'utf8');
+    return { ok: true, path: result.filePath };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Could not save file' };
+  }
+});
 
 // IPC Handler to select folder natively
 ipcMain.handle('select-folder', async () => {
@@ -322,9 +389,16 @@ async function walkDirAsync(dir, filelist = []) {
 function isSeasonFolderName(segment) {
   if (!segment) return false;
   const s = segment.trim();
+  const extras =
+    /^(featurettes?|bonus(es)?|bonus\s*discs?|special(\s*features?)?|deleted\s*scenes?|behind\s*the\s*scenes|interviews?|trailers?|teasers?|shorts?|clips?|osts?|soundtracks?|galleries?|others?|misc(ellaneous)?|samples?|promos?|home\s*releases?)$/i.test(s);
+  const endsWithSeason =
+    !/s\d{1,2}\s*[-–—]\s*s\d{1,2}/i.test(s) &&
+    /(?:^|[\s._-])(?:s\d{1,2}|season\s*\d{1,2})$/i.test(s);
   return (
-    /^(season\s*\d+|s\d+|specials?|extras?|ovas?|part\s*\d+|cour\s*\d+)$/i.test(s) ||
-    /^(season|s)\s*\d+/i.test(s)
+    extras ||
+    endsWithSeason ||
+    /^(season\s*\d+|season\d+|s\d+|specials?|extras?|ovas?|part\s*\d+|cour\s*\d+)$/i.test(s) ||
+    /^(season|s|series)\s*\d+/i.test(s)
   );
 }
 
@@ -465,21 +539,93 @@ ipcMain.handle('select-subtitle-file', async (event) => {
   return result.filePaths[0];
 });
 
+// ---- Window controls (frameless transparent window) ----
+ipcMain.handle('window-minimize', () => { mainWindow?.minimize(); });
+ipcMain.handle('window-toggle-maximize', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  else mainWindow.maximize();
+  return mainWindow.isMaximized();
+});
+ipcMain.handle('window-close', () => { mainWindow?.close(); });
+
+// Custom title-bar drag for the player strip. CSS app-region drag swallows mouse
+// events (so the auto-hiding controls think the pointer went idle), ignores
+// double-click on transparent windows, and moves a "maximized" transparent
+// window without restoring it. Here the main process follows the cursor instead.
+const DRAG_THRESHOLD = 4;
+let windowDrag = null;
+
+function stopWindowDrag() {
+  if (!windowDrag) return;
+  clearInterval(windowDrag.timer);
+  windowDrag = null;
+}
+
+function stepWindowDrag() {
+  if (!windowDrag || !mainWindow || mainWindow.isDestroyed()) return stopWindowDrag();
+  if (Date.now() - windowDrag.startedAt > 60000) return stopWindowDrag();
+  const cursor = screen.getCursorScreenPoint();
+  const drag = windowDrag;
+  if (!drag.moved) {
+    if (Math.abs(cursor.x - drag.startCursor.x) < DRAG_THRESHOLD &&
+        Math.abs(cursor.y - drag.startCursor.y) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    if (mainWindow.isMaximized()) {
+      // Like Windows: restore to the normal size, keeping the cursor at the same
+      // relative spot along the bar.
+      const max = mainWindow.getBounds();
+      const fraction = (drag.startCursor.x - max.x) / Math.max(1, max.width);
+      mainWindow.unmaximize();
+      const normal = mainWindow.getBounds();
+      drag.offset = {
+        x: Math.round(normal.width * fraction),
+        y: Math.min(drag.startCursor.y - max.y, normal.height - 1),
+      };
+    }
+  }
+  mainWindow.setPosition(cursor.x - drag.offset.x, cursor.y - drag.offset.y);
+}
+
+ipcMain.handle('window-drag-start', () => {
+  if (!mainWindow || mainWindow.isDestroyed() || playerFullscreen) return;
+  stopWindowDrag();
+  const cursor = screen.getCursorScreenPoint();
+  const bounds = mainWindow.getBounds();
+  windowDrag = {
+    startCursor: cursor,
+    offset: { x: cursor.x - bounds.x, y: cursor.y - bounds.y },
+    moved: false,
+    timer: setInterval(stepWindowDrag, 1000 / 120),
+    // Failsafe (see stepWindowDrag) in case the release is never reported.
+    startedAt: Date.now(),
+  };
+});
+
+ipcMain.handle('window-drag-end', () => {
+  const drag = windowDrag;
+  if (drag) stepWindowDrag();
+  stopWindowDrag();
+  if (!drag?.moved || !mainWindow || mainWindow.isDestroyed()) return;
+  // Dropping at the top edge of a screen maximizes, like Aero Snap.
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  if (cursor.y <= display.bounds.y + 1) mainWindow.maximize();
+});
+ipcMain.handle('window-state', () => ({
+  maximized: Boolean(mainWindow?.isMaximized()),
+  fullscreen: playerFullscreen,
+}));
+
 // ---- Player ----
-// Library window: player-start / onPlayerExited / onPlayerRequestNext
-// Controls window: player-get-session / player-open / player-command / player-exit / ...
+// Library UI: player-start / onPlayerExited / onPlayerRequestNext
+// Player root (same window): player-get-session / player-open / player-command / player-exit / ...
 
 ipcMain.handle('player-start', async (event, session) => {
   if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
   playerSession = session;
   discordRpc.updatePlayback(session, mpvController.getState());
-  const windows = getPlayerWindows();
-  if (windows.isOpen()) {
-    windows.sendToControls('player-session', session);
-    windows.focusControls();
-  } else {
-    windows.open({ appName: session?.appName });
-  }
+  sendToRenderer('player-session', session);
   return { ok: true };
 });
 
@@ -487,8 +633,7 @@ ipcMain.handle('player-get-session', async () => playerSession);
 
 ipcMain.handle('player-open', async (event, filePath, options) => {
   try {
-    const windows = getPlayerWindows();
-    await mpvController.open(windows.getVideoHwnd(), filePath, options || {});
+    await mpvController.open(getVideoHwnd(), filePath, options || {});
     return { ok: true, state: mpvController.getState() };
   } catch (err) {
     console.error('[player-open]', err);
@@ -507,11 +652,11 @@ ipcMain.handle('player-command', async (event, action, value) => {
 
 ipcMain.handle('player-toggle-fullscreen', async () => {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
-  return getPlayerWindows().setFullscreen(!mainWindow.isFullScreen());
+  return setPlayerFullscreen(!playerFullscreen);
 });
 
 ipcMain.handle('player-set-fullscreen', async (event, fullscreen) => {
-  return getPlayerWindows().setFullscreen(Boolean(fullscreen));
+  return setPlayerFullscreen(Boolean(fullscreen));
 });
 
 ipcMain.handle('player-request-next', async (event, targetPath) => {

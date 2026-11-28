@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { History, Play, Info, X, Trash2, Plus, Pencil, Check, FolderX } from 'lucide-react';
+import { History, Play, Info, X, Trash2, Plus, Pencil, Check, FolderX, Download } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { LocalFile } from './NetflixUI';
 import { useWatchHistory } from '../hooks/useWatchHistory';
-import { clearWatchHistory, removeWatchHistoryEntry, updateWatchHistoryWatchedAt, type WatchHistoryEntry } from '../utils/watchHistory';
+import { clearWatchHistory, exportWatchHistory, removeWatchHistoryEntry, updateWatchHistoryWatchedAt, type WatchHistoryEntry } from '../utils/watchHistory';
 import { WatchHistoryImportPanel } from './WatchHistoryImportPanel';
 import { getWatchHistoryThumb } from '../utils/thumbnailCache';
 import { formatDurationShort } from '../utils/subtitles';
@@ -251,6 +251,8 @@ export function WatchHistoryOverlay({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The player shares this window; its Escape shouldn't close library overlays.
+      if (document.documentElement.classList.contains('playing')) return;
       if (e.key === 'Escape') {
         if (importMode) setImportMode(false);
         else onClose();
@@ -295,14 +297,24 @@ export function WatchHistoryOverlay({
                     Add from library
                   </button>
                   {history.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowClearConfirm(true)}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded text-sm font-semibold text-gray-400 hover:text-red-400 hover:bg-white/5 transition"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      Clear
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => { void exportWatchHistory(profileId); }}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded text-sm font-semibold text-white bg-white/10 hover:bg-white/15 transition"
+                      >
+                        <Download className="w-4 h-4" />
+                        Export
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowClearConfirm(true)}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded text-sm font-semibold text-gray-400 hover:text-red-400 hover:bg-white/5 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Clear
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"

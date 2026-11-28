@@ -19,10 +19,20 @@
     overflow-x: hidden;
   }
 
-  html.player-window,
-  html.player-window body {
+  /* The window is transparent (mpv draws into it during playback), so the page
+     must paint its own opaque background whenever the library is showing. */
+  html {
+    background-color: var(--color-netflix-black);
+  }
+
+  /* Playing: hide the library and let mpv's video show through. */
+  html.playing,
+  html.playing body {
     background: transparent !important;
     overflow: hidden;
+  }
+  html.playing #root {
+    visibility: hidden;
   }
 
   /* Custom Scrollbar */
@@ -42,7 +52,7 @@
 }
 
 /* Pseudo-element for dark overlay on top of wallpaper */
-html:not(.player-window) body::before {
+html:not(.playing) body::before {
   content: "";
   position: fixed;
   inset: 0;

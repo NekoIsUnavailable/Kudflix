@@ -46,6 +46,8 @@ export interface Settings {
   discordRpcEnabled?: boolean;
   discordActivityStyle?: 'media' | 'watching' | 'playing';
   watchOnlineNav?: 'text' | 'icon' | 'hidden';
+  appIcon?: 'default' | 'alternate';
+  hideHeaderIcon?: boolean;
 }
 
 const RECENT_COLORS = ['#E50914', '#003e8f', '#bc13fe', '#555555', '#7b4cff'];
@@ -82,6 +84,8 @@ export function SettingsModal({ onClose, onSave, currentSettings, activeProfileI
     discordRpcEnabled: currentSettings.discordRpcEnabled ?? true,
     discordActivityStyle: currentSettings.discordActivityStyle ?? 'watching',
     watchOnlineNav: currentSettings.watchOnlineNav ?? 'text',
+    appIcon: currentSettings.appIcon ?? 'default',
+    hideHeaderIcon: currentSettings.hideHeaderIcon ?? false,
   });
   const [activeTab, setActiveTab] = useState<'general' | 'library' | 'personalization' | 'profiles' | 'advanced'>(initialTab);
   const [isDefaultTmdbKeyMode, setIsDefaultTmdbKeyMode] = useState(
@@ -96,6 +100,10 @@ export function SettingsModal({ onClose, onSave, currentSettings, activeProfileI
   const [showAvatarGrid, setShowAvatarGrid] = useState(false);
   const [appVersion, setAppVersion] = useState(() => getBundledAppVersion());
   const [showResetDataConfirm, setShowResetDataConfirm] = useState(false);
+  const [iconPreviews, setIconPreviews] = useState<{ default: string | null; alternate: string | null }>({
+    default: null,
+    alternate: null,
+  });
 
   const onAvatarSaved = useCallback((url: string) => {
     setEditingProfile((current) => {
@@ -117,6 +125,29 @@ export function SettingsModal({ onClose, onSave, currentSettings, activeProfileI
   useEffect(() => {
     void resolveAppVersion().then(setAppVersion);
   }, []);
+
+  useEffect(() => {
+    const load = async () => {
+      const api = window.electronAPI;
+      if (!api?.getAppIconPath) return;
+      const [defaultPath, alternatePath] = await Promise.all([
+        api.getAppIconPath('default'),
+        api.getAppIconPath('alternate'),
+      ]);
+      setIconPreviews({ default: defaultPath, alternate: alternatePath });
+    };
+    void load();
+  }, []);
+
+  const selectAppIcon = (variant: 'default' | 'alternate') => {
+    setSettings({ ...settings, appIcon: variant });
+    void window.electronAPI?.setAppIcon?.(variant);
+  };
+
+  const handleClose = () => {
+    void window.electronAPI?.setAppIcon?.(currentSettings.appIcon ?? 'default');
+    onClose();
+  };
 
   useEffect(() => {
     const saved = localStorage.getItem('netflix_profiles');
@@ -228,7 +259,7 @@ export function SettingsModal({ onClose, onSave, currentSettings, activeProfileI
         onApply={applyCrop}
       />
     )}
-    <div className="fixed inset-0 z-[200] bg-black/80 overflow-hidden p-4 flex items-center justify-center">
+    <div className="fixed inset-0 z-[200] bg-black/80 overflow-hidden p-4 flex items-center justify-center" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       <div className="w-full max-w-[920px] h-[min(720px,calc(100vh-4rem))] flex">
       <div className="bg-[#181818] w-full h-full rounded-xl shadow-2xl border border-gray-800 flex flex-col md:flex-row overflow-hidden min-h-0">
         {/* Sidebar Tabs */}
@@ -271,7 +302,7 @@ export function SettingsModal({ onClose, onSave, currentSettings, activeProfileI
         <div className="w-full md:w-2/3 flex flex-col min-h-0 min-w-0 flex-1">
           <div className="shrink-0 flex justify-end px-4 pt-4 pb-2 border-b border-gray-800/60 md:border-b-0 md:pb-0">
             <button
-              onClick={onClose}
+              onClick={handleClose}
               className="text-gray-400 hover:text-white transition p-1 rounded-lg hover:bg-white/10"
               aria-label="Close settings"
             >
@@ -623,6 +654,52 @@ export function SettingsModal({ onClose, onSave, currentSettings, activeProfileI
                     Remove Wallpaper
                   </button>
                 )}
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-gray-300 mb-2">App icon</label>
+                <p className="text-xs text-gray-500 mb-3">Window, taskbar, shortcuts, and the header logo.</p>
+                <div className="flex gap-3">
+                  {(['default', 'alternate'] as const).map((variant) => {
+                    const src = iconPreviews[variant];
+                    const selected = (settings.appIcon ?? 'default') === variant;
+                    return (
+                      <button
+                        key={variant}
+                        type="button"
+                        onClick={() => selectAppIcon(variant)}
+                        className={`flex flex-col items-center gap-2 p-3 rounded-lg border-2 transition ${
+                          selected ? 'border-white bg-white/10' : 'border-gray-700 hover:border-gray-500'
+                        }`}
+                      >
+                        {src ? (
+                          <img src={src} alt="" className="w-14 h-14 rounded-md object-cover" />
+                        ) : (
+                          <div className="w-14 h-14 rounded-md bg-gray-800" />
+                        )}
+                        <span className="text-xs font-semibold text-gray-300">
+                          {variant === 'default' ? 'Default' : 'Alternate'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between bg-black/50 border border-gray-700 rounded-lg px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-gray-300">Hide header logo</p>
+                  <p className="text-xs text-gray-500 mt-1">Keep the app name in the top left without the icon.</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.hideHeaderIcon ?? false}
+                  onClick={() => setSettings({ ...settings, hideHeaderIcon: !settings.hideHeaderIcon })}
+                  className={`relative w-12 h-6 rounded-full transition ${settings.hideHeaderIcon ? 'bg-accent' : 'bg-gray-600'}`}
+                >
+                  <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${settings.hideHeaderIcon ? 'translate-x-6' : ''}`} />
+                </button>
               </div>
 
               <div>

@@ -17,6 +17,7 @@ import {
 
 import { resolveOutroWindowSeconds } from '../utils/showSkip';
 const PROGRESS_SAVE_MS = 5000;
+const VOLUME_WHEEL_STEP = 5;
 
 const INITIAL_STATE: PlayerState = {
   timePos: 0,
@@ -29,10 +30,14 @@ const INITIAL_STATE: PlayerState = {
   seeking: false,
   eof: false,
   loaded: false,
+  videoReady: false,
   error: null,
   tracks: [],
   audioId: null,
 };
+
+// If mpv never reports frames (unusual files), stop covering after this long.
+const VIDEO_READY_FALLBACK_MS = 8000;
 
 type Flash = { kind: 'play' | 'pause' | 'back' | 'forward'; key: number } | null;
 
@@ -44,6 +49,9 @@ export function VideoPlayer({ session }: { session: PlayerSession }) {
   const [openPanel, setOpenPanel] = useState<PlayerPanel>(null);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(loadSubtitleStyle);
   const [scrubbing, setScrubbing] = useState(false);
+  const [windowDragging, setWindowDragging] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [readyFallback, setReadyFallback] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [flash, setFlash] = useState<Flash>(null);
   const [nextDismissed, setNextDismissed] = useState(false);
@@ -58,7 +66,8 @@ export function VideoPlayer({ session }: { session: PlayerSession }) {
   const loadedPathRef = useRef<string | null>(null);
 
   const error = openError ?? state.error;
-  const keepVisible = state.pause || openPanel !== null || scrubbing || !state.loaded || Boolean(error);
+  const keepVisible =
+    state.pause || openPanel !== null || scrubbing || windowDragging || !state.loaded || Boolean(error);
   const { controlsVisible, poke, hide } = usePlayerIdle(keepVisible);
 
   const cmd = useCallback((action: string, value?: unknown) => api.playerCommand(action, value), [api]);
@@ -130,6 +139,12 @@ export function VideoPlayer({ session }: { session: PlayerSession }) {
     setNextDismissed(false);
     requestedNext.current = false;
   }, [session.path]);
+
+  useEffect(() => {
+    if (!state.loaded || state.videoReady) return;
+    const id = setTimeout(() => setReadyFallback(true), VIDEO_READY_FALLBACK_MS);
+    return () => clearTimeout(id);
+  }, [state.loaded, state.videoReady]);
 
   useEffect(() => api.onPlayerState(setState), [api]);
   useEffect(() => api.onPlayerFullscreen(setIsFullscreen), [api]);
@@ -266,6 +281,8 @@ export function VideoPlayer({ session }: { session: PlayerSession }) {
   const toggleFullscreen = useCallback(() => { api.playerToggleFullscreen(); }, [api]);
 
   const exitPlayer = useCallback(() => {
+    // Cover the window before mpv shuts down, or the desktop shows through.
+    setClosing(true);
     persistProgress();
     const { timePos, duration } = stateRef.current;
     api.playerExit({ path: session.path, position: timePos, duration });
@@ -286,6 +303,16 @@ export function VideoPlayer({ session }: { session: PlayerSession }) {
     persistProgress();
     api.playerRequestNext(session.next.path);
   }, [api, persistProgress, session.next]);
+
+  // Closing the app mid-playback: exit normally so progress and history are saved.
+  useEffect(() => api.onPlayerRequestExit?.(exitPlayer), [api, exitPlayer]);
+
+  const handleWheel = useCallback((e: React.WheelEvent) => {
+    // Menus (audio/subtitles, speed) scroll their own lists.
+    if (openPanel || e.deltaY === 0) return;
+    poke();
+    setVolume((muted ? 0 : volume) + (e.deltaY < 0 ? VOLUME_WHEEL_STEP : -VOLUME_WHEEL_STEP));
+  }, [openPanel, poke, setVolume, muted, volume]);
 
   const handleEscape = useCallback(() => {
     if (openPanel) setOpenPanel(null);
@@ -339,17 +366,25 @@ export function VideoPlayer({ session }: { session: PlayerSession }) {
   const selectedAudioId =
     state.audioId ?? audioTracks.find((t) => t.selected)?.id ?? null;
   const selectedSubtitleId = subtitleTracks.find((t) => t.selected)?.id ?? null;
-  const loading = !error && (!state.loaded || state.buffering);
+  const videoShown = state.videoReady || readyFallback;
+  const loading = !error && (!state.loaded || !videoShown || state.buffering);
+  // The window is transparent and mpv draws underneath this page. Until mpv has
+  // the file open (and once it's closing or failed) nothing is behind us, so
+  // paint black instead of showing the desktop around the controls.
+  const coverVideo = closing || Boolean(error) || !state.loaded || !videoShown;
 
   return (
     <div
       className={`fixed inset-0 overflow-hidden select-none ${controlsVisible ? '' : 'cursor-none'}`}
       onMouseMove={poke}
+      onWheel={handleWheel}
       onMouseLeave={() => { if (!keepVisible) hide(); }}
     >
-      {/* Near-invisible hit surface so the transparent window receives mouse input */}
+      {/* Hit surface so the transparent window receives mouse input; solid black
+          while there's no video behind it. Fades out to reveal the video, but
+          covers instantly. */}
       <div
-        className="absolute inset-0 bg-black/[0.01]"
+        className={`absolute inset-0 ${coverVideo ? 'bg-black' : 'bg-black/[0.01] transition-colors duration-300'}`}
         onClick={handleSurfaceClick}
         onDoubleClick={handleSurfaceDoubleClick}
       />
@@ -413,6 +448,7 @@ export function VideoPlayer({ session }: { session: PlayerSession }) {
           onPrev={session.prev ? playPrev : undefined}
           onNext={session.next ? playNext : undefined}
           onScrubbingChange={setScrubbing}
+          onWindowDragChange={setWindowDragging}
         />
       )}
 

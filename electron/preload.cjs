@@ -29,18 +29,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
   probeTracks: (videoPath) => ipcRenderer.invoke('probe-tracks', videoPath),
   findSubtitleFiles: (videoPath) => ipcRenderer.invoke('find-subtitle-files', videoPath),
   selectSubtitleFile: () => ipcRenderer.invoke('select-subtitle-file'),
+  saveTextFile: (payload) => ipcRenderer.invoke('save-text-file', payload),
   setDiscordRpcEnabled: (enabled) => ipcRenderer.invoke('discord-rpc-set-enabled', enabled),
   setDiscordRpcClientId: (id) => ipcRenderer.invoke('discord-rpc-set-client-id', id),
   setDiscordRpcActivityStyle: (style) => ipcRenderer.invoke('discord-rpc-set-activity-style', style),
   searchOnline: (query) => ipcRenderer.invoke('online-search', query),
 
-  // Library window
+  // Window controls (the window is frameless and transparent)
+  windowMinimize: () => ipcRenderer.invoke('window-minimize'),
+  windowToggleMaximize: () => ipcRenderer.invoke('window-toggle-maximize'),
+  windowClose: () => ipcRenderer.invoke('window-close'),
+  windowState: () => ipcRenderer.invoke('window-state'),
+  onWindowMaximized: (callback) => subscribe('window-maximized', callback),
+  windowDragStart: () => ipcRenderer.invoke('window-drag-start'),
+  windowDragEnd: () => ipcRenderer.invoke('window-drag-end'),
+
+  // Library UI
   playerStart: (session) => ipcRenderer.invoke('player-start', session),
   onPlayerExited: (callback) => subscribe('player-exited', callback),
   onPlayerRequestNext: (callback) => subscribe('player-request-next', callback),
   onPlayerRequestPrev: (callback) => subscribe('player-request-prev', callback),
 
-  // Player controls window
+  // Player root (same window)
   playerGetSession: () => ipcRenderer.invoke('player-get-session'),
   onPlayerSession: (callback) => subscribe('player-session', callback),
   playerOpen: (filePath, options) => ipcRenderer.invoke('player-open', filePath, options),
@@ -52,4 +62,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   playerExit: (payload) => ipcRenderer.invoke('player-exit', payload),
   onPlayerState: (callback) => subscribe('player-state', callback),
   onPlayerFullscreen: (callback) => subscribe('player-fullscreen', callback),
+  onPlayerRequestExit: (callback) => subscribe('player-request-exit', callback),
 });

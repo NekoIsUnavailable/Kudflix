@@ -4,6 +4,7 @@ import {
   Maximize, Minimize, SkipBack, SkipForward, Captions, Gauge,
 } from 'lucide-react';
 import { AudioSubtitlePanel, SpeedPanel } from './TrackMenu';
+import { WindowControls, WindowDragBar, WINDOW_CONTROLS_HEIGHT } from './WindowControls';
 import {
   formatTime,
   PLAYER_VOLUME_MAX,
@@ -326,6 +327,7 @@ interface PlayerControlsProps {
   onPrev?: () => void;
   onNext?: () => void;
   onScrubbingChange: (scrubbing: boolean) => void;
+  onWindowDragChange?: (dragging: boolean) => void;
 }
 
 export function PlayerControls(props: PlayerControlsProps) {
@@ -336,6 +338,7 @@ export function PlayerControls(props: PlayerControlsProps) {
     onSpeedChange, onSelectAudio, onSelectSubtitle, onImportSubtitle,
     subtitleStyle, onSubtitleStyleChange, onFullscreen, onPrev, onNext,
     onScrubbingChange,
+    onWindowDragChange,
   } = props;
 
   const effectiveVolume = muted ? 0 : volume;
@@ -358,7 +361,24 @@ export function PlayerControls(props: PlayerControlsProps) {
 
       {/* Top bar */}
       <div className="absolute top-0 inset-x-0 h-32 bg-gradient-to-b from-black/70 to-transparent pointer-events-none" />
-      <div className="absolute top-0 left-0 p-6 md:px-10 pointer-events-auto" onClick={stop} onDoubleClick={stop}>
+      {/* Windowed: the top strip moves the window and holds the caption buttons.
+          Only mounted while the controls show, so a click there on a bare video
+          still toggles pause (the player keeps controls up while dragging). */}
+      {visible && !isFullscreen && (
+        <WindowDragBar
+          className="absolute top-0 inset-x-0 flex justify-end pointer-events-auto"
+          style={{ height: WINDOW_CONTROLS_HEIGHT }}
+          onDraggingChange={onWindowDragChange}
+        >
+          <WindowControls />
+        </WindowDragBar>
+      )}
+      <div
+        className="absolute top-0 left-0 p-6 md:px-10 pointer-events-auto"
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        onClick={stop}
+        onDoubleClick={stop}
+      >
         <button
           onClick={onBack}
           aria-label="Back"

@@ -62,6 +62,7 @@ export function ManageListsModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         className="fixed inset-0 z-[400] bg-black/80 flex items-center justify-center p-4"
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         onClick={onClose}
       >
         <motion.div

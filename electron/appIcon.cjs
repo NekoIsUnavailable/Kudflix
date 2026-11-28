@@ -12,8 +12,8 @@ const ICO_SIZES = [16, 32, 48, 64, 128, 256];
 
 const SHORTCUT_NAME = 'Kudflix';
 
-function iconFileName(_variant) {
-  return 'icon.png';
+function iconFileName(variant) {
+  return variant === 'alternate' ? 'icon2.png' : 'icon.png';
 }
 
 function getIconPath(variant) {

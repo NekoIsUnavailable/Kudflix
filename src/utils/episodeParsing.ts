@@ -1,11 +1,38 @@
-export function isSeasonFolderName(folder?: string): boolean {
+const EXTRAS_FOLDER =
+  /^(featurettes?|bonus(es)?|bonus\s*discs?|special(\s*features?)?|deleted\s*scenes?|behind\s*the\s*scenes|interviews?|trailers?|teasers?|shorts?|clips?|osts?|soundtracks?|galleries?|others?|misc(ellaneous)?|samples?|promos?|home\s*releases?)$/i;
+
+/** "Portlandia (2011) S01" — not pack ranges like "S01-S08 (1080p ...)". */
+function endsWithSeasonToken(folder: string): boolean {
+  const f = folder.trim();
+  if (/s\d{1,2}\s*[-–—]\s*s\d{1,2}/i.test(f)) return false;
+  return /(?:^|[\s._-])(?:s\d{1,2}|season\s*\d{1,2})$/i.test(f);
+}
+
+/**
+ * Folder name that is only a season label ("Season 2", "S02", "Show S02",
+ * "Show 2nd Season", "Extras"). Release-pack show folders such as
+ * "Watchmen (2019) Season 1 S01 (1080p ...)" do NOT match.
+ */
+export function isStrictSeasonFolderName(folder?: string): boolean {
   if (!folder) return false;
   const f = folder.trim().toLowerCase();
   return (
-    /^(season\s*\d+|s\d+|specials?|extras?|ovas?|part\s*\d+|cour\s*\d+)$/i.test(f) ||
-    /^(season|s)\s*\d+/i.test(f) ||
-    Boolean(parseSeasonFromText(f))
+    /^(season\s*\d+|season\d+|s\d+|specials?|extras?|ovas?|part\s*\d+|cour\s*\d+)$/i.test(f) ||
+    /^(season|s|series)\s*\d+/i.test(f) ||
+    EXTRAS_FOLDER.test(f) ||
+    endsWithSeasonToken(f) ||
+    /\b\d{1,2}(?:st|nd|rd|th)\s*season$/i.test(f)
   );
+}
+
+/**
+ * Looser check for folders nested inside a show: any mention of a season
+ * ("Show Season 2 (1080p)") counts. Don't use this for a library's top-level
+ * show folder — release names like "Show (2019) Season 1 S01 (...)" match it.
+ */
+export function isSeasonFolderName(folder?: string): boolean {
+  if (!folder) return false;
+  return isStrictSeasonFolderName(folder) || Boolean(parseSeasonFromText(folder.trim().toLowerCase()));
 }
 
 /** Season folder label for grouping episodes in the detail modal. */
@@ -14,7 +41,7 @@ export function getSeasonGroupKey(relativePath?: string): string {
   const parts = relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
   if (parts.length <= 1) return 'Episodes';
   if (parts.length === 2) {
-    return isSeasonFolderName(parts[0]) ? parts[0] : 'Episodes';
+    return isStrictSeasonFolderName(parts[0]) ? parts[0] : 'Episodes';
   }
   // Immediate parent folder of the file (Season 5, S05, etc.)
   return parts[parts.length - 2];
@@ -26,6 +53,7 @@ export function parseSeasonFromText(text: string): number | null {
     /\bs(\d{1,2})e(\d{1,2})\b/i,
     /(?:^|[/\\])s(\d{1,2})(?:[/\\]|$)/i,
     /(?:^|[/\\])season\s*(\d+)(?:[/\\]|$)/i,
+    /\bs(\d{1,2})(?=\s*[/\\]|$)/i,
     /\b(\d{1,2})(?:st|nd|rd|th)\s*season\b/i,
   ];
   for (const pattern of patterns) {

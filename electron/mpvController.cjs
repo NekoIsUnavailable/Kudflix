@@ -68,7 +68,8 @@ function mpvQualityArgs() {
     '--deband',
     '--deband-iterations=2',
     '--icc-profile-auto',
-    '--dither=error-diffusion',
+    // Default (fruit) dither. error-diffusion rebuilds a compute pass for every new
+    // output size, which drops ~5 frames each time the window is maximized/resized.
   ];
 }
 
@@ -112,6 +113,9 @@ function initialState() {
     seeking: false,
     eof: false,
     loaded: false,
+    // True once mpv is showing frames at the start/resume position. The window
+    // is transparent, so the renderer keeps it covered until then.
+    videoReady: false,
     error: null,
     tracks: [],
     audioId: null,
@@ -167,6 +171,8 @@ class MpvController {
         this.resumeAfterLoad =
           options.startTime && options.startTime > 0 ? options.startTime : null;
         this.state.loaded = false;
+        this.state.videoReady = false;
+        this.readyBaseline = null;
         this.state.buffering = true;
         this.state.timePos = 0;
         this.state.duration = 0;
@@ -174,12 +180,6 @@ class MpvController {
         this.state.error = null;
         this.emit(true);
 
-        if (options.volume != null) {
-          await this.setProperty('volume', Math.max(0, Math.min(100, options.volume))).catch(() => {});
-        }
-        if (options.mute != null) {
-          await this.setProperty('mute', Boolean(options.mute)).catch(() => {});
-        }
         if (options.subtitleId === 'no') {
           await this.setProperty('sid', 'no').catch(() => {});
         } else if (typeof options.subtitleId === 'number') {
@@ -187,6 +187,16 @@ class MpvController {
         }
 
         await this.command(['loadfile', filePath, 'replace']);
+
+        // loadfile can reset volume; apply after replace, including boost (>100).
+        if (options.volume != null) {
+          const vol = clampMpvVolume(options.volume);
+          this.state.volume = vol;
+          await this.setProperty('volume', vol).catch(() => {});
+        }
+        if (options.mute != null) {
+          await this.setProperty('mute', Boolean(options.mute)).catch(() => {});
+        }
 
         setTimeout(async () => {
           try {
@@ -382,6 +392,9 @@ class MpvController {
       this.onProperty(msg.name, msg.data);
     } else if (msg.event === 'file-loaded') {
       void this.finishFileLoad();
+    } else if (msg.event === 'playback-restart') {
+      // Fires when playback resumes after the load or a seek (incl. resume seek).
+      this.markVideoReady();
     } else if (msg.event === 'end-file' && msg.reason === 'error') {
       this.state.error = 'This file could not be played.';
       this.emit(true);
@@ -407,12 +420,24 @@ class MpvController {
         }
       }
       await this.setProperty('pause', false);
+      await this.setProperty('volume', clampMpvVolume(this.state.volume ?? 100)).catch(() => {});
     } catch (err) {
       console.warn('[mpv] post-load resume failed:', err);
     }
 
     this.state.loaded = true;
     this.state.buffering = false;
+    this.readyBaseline = null;
+    this.emit(true);
+  }
+
+  /**
+   * mpv has painted video at the right position: the (resume) seek finished and
+   * playback restarted. Before that its child window has nothing on it.
+   */
+  markVideoReady() {
+    if (this.state.videoReady || !this.state.loaded) return;
+    this.state.videoReady = true;
     this.emit(true);
   }
 
@@ -425,6 +450,14 @@ class MpvController {
         if (typeof value === 'number' && Number.isFinite(value)) {
           s.timePos = value;
           if (!this.fileLoadFinished && value > 0) void this.finishFileLoad();
+          // Fallback if playback-restart came before we were listening: time
+          // advancing on its own after load means frames are being shown.
+          if (s.loaded && !s.videoReady && !s.seeking) {
+            // Only small forward steps count; a big jump is the resume seek landing.
+            const delta = this.readyBaseline == null ? null : value - this.readyBaseline;
+            if (delta == null || Math.abs(delta) >= 2) this.readyBaseline = value;
+            else if (delta > 0.25) this.markVideoReady();
+          }
         }
         immediate = false;
         break;
@@ -582,7 +615,9 @@ class MpvController {
     this.socket = null;
     this.process = null;
     this.resumeAfterLoad = null;
+    this.readyBaseline = null;
     this.currentHwnd = null;
+    this.state = initialState();
   }
 }
 

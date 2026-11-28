@@ -1,6 +1,6 @@
 import type { LocalFile } from '../components/NetflixUI';
 import { applyMediaOverride, isTmdbDisabled } from './mediaOverrides';
-import { getSeasonGroupKey, resolveEpisodeNumbers, isSeasonFolderName } from './episodeParsing';
+import { getSeasonGroupKey, resolveEpisodeNumbers, isSeasonFolderName, isStrictSeasonFolderName } from './episodeParsing';
 import { parseSeriesFolderName } from './metadata';
 import { getCachedForVideo } from './tmdb';
 
@@ -37,9 +37,21 @@ function isUnderMarkedParentPath(filePath?: string): boolean {
   return parentFolderPaths.some((parent) => n === parent || n.startsWith(`${parent}/`));
 }
 
+/** Index of the top-most folder that could be a show (first one after any marked parent folders). */
+function showFloorIndex(dirs: string[]): number {
+  let floor = 0;
+  dirs.forEach((d, i) => {
+    if (isParentFolderName(d)) floor = i + 1;
+  });
+  return floor;
+}
+
 function lastNonSeasonIndex(dirs: string[]): number {
+  const floor = showFloorIndex(dirs);
   let i = dirs.length - 1;
-  while (i >= 0 && isSeasonFolderName(dirs[i])) i -= 1;
+  // Nested folders use the loose season check; the top-level show folder only the
+  // strict one, so "Show (2019) Season 1 S01 (1080p ...)" stays a show.
+  while (i >= 0 && (i > floor ? isSeasonFolderName(dirs[i]) : isStrictSeasonFolderName(dirs[i]))) i -= 1;
   return i;
 }
 
@@ -49,7 +61,7 @@ function skipParentFolders(dirs: string[], startIndex: number): number | null {
   if (i < 0) return null;
   while (i < dirs.length && isParentFolderName(dirs[i])) {
     const next = i + 1;
-    if (next < dirs.length && !isSeasonFolderName(dirs[next])) {
+    if (next < dirs.length && !isStrictSeasonFolderName(dirs[next])) {
       i = next;
       continue;
     }
@@ -92,7 +104,7 @@ export function getSeriesRootFromFile(f: Pick<LocalFile, 'path' | 'relativePath'
     }
   }
 
-  if (f.folderName && !isSeasonFolderName(f.folderName) && !isParentFolderName(f.folderName)) {
+  if (f.folderName && !isStrictSeasonFolderName(f.folderName) && !isParentFolderName(f.folderName)) {
     return f.folderName;
   }
 
@@ -106,7 +118,11 @@ function childShowUnderRoot(relativePath: string | undefined, root: string): str
   if (idx < 0 || idx >= parts.length - 2) return null;
   const next = parts[idx + 1];
   if (!next || isSeasonFolderName(next)) return null;
-  return next;
+  const nested = parts[idx + 2];
+  // A real nested series has its own season (or extras) folder; a lone extras
+  // dir next to Season 1/2 is part of this show, not another series.
+  if (nested && isSeasonFolderName(nested)) return next;
+  return null;
 }
 
 /** If a "show" folder actually contains multiple series dirs, split by those children. */
@@ -219,6 +235,7 @@ export function buildContinueWatchingSeries(
   shows: LocalFile[],
   progresses: Record<string, number>,
   seriesFolders: LocalFile[],
+  lastWatched: Record<string, number> = {},
 ): LocalFile[] {
   const inProgress = shows.filter((f) => isInProgress(f, progresses));
   const byRoot = new Map<string, LocalFile>();
@@ -226,12 +243,19 @@ export function buildContinueWatchingSeries(
   for (const ep of inProgress) {
     const root = getSeriesRootFromFile(ep) || getSeriesRoot(ep.relativePath);
     if (!root) continue;
+    // Resume the most recently watched in-progress episode; without timestamps
+    // (older data), the one furthest along.
     const existing = byRoot.get(root);
-    const existingPos = existing ? (progresses[existing.path] ?? 0) : -1;
-    const epPos = progresses[ep.path] ?? 0;
-    if (!existing || epPos > existingPos) {
+    if (!existing) {
       byRoot.set(root, ep);
+      continue;
     }
+    const epAt = lastWatched[ep.path] ?? 0;
+    const existingAt = lastWatched[existing.path] ?? 0;
+    const newer = epAt !== existingAt
+      ? epAt > existingAt
+      : (progresses[ep.path] ?? 0) > (progresses[existing.path] ?? 0);
+    if (newer) byRoot.set(root, ep);
   }
 
   return Array.from(byRoot.entries()).map(([root, resumeEpisode]) => {
@@ -248,9 +272,10 @@ export function buildContinueWatchingAll(
   shows: LocalFile[],
   progresses: Record<string, number>,
   seriesFolders: LocalFile[],
+  lastWatched: Record<string, number> = {},
 ): LocalFile[] {
   const movieItems = buildContinueWatchingMovies(movies, progresses);
-  const seriesItems = buildContinueWatchingSeries(shows, progresses, seriesFolders);
+  const seriesItems = buildContinueWatchingSeries(shows, progresses, seriesFolders, lastWatched);
   return [...movieItems, ...seriesItems];
 }
 
