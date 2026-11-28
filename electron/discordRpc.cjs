@@ -118,10 +118,13 @@ class DiscordRpcManager {
       return;
     }
 
+    if (!this.enabled) {
+      this.clear();
+      return;
+    }
+
     this.lastSession = session;
     this.lastState = state;
-
-    if (!this.enabled) return;
 
     const clip = (value) => (value.length > 128 ? value.slice(0, 125) + '...' : value);
     const title = clip(session.title || 'Video');
@@ -147,8 +150,8 @@ class DiscordRpcManager {
       instance: false,
     };
 
-    // Unix epoch timestamps in SECONDS
-    if (!isPaused && state?.duration && state.duration > 0 && typeof state?.timePos === 'number') {
+    // Unix epoch timestamps in SECONDS — only while a file is actually loaded.
+    if (!isPaused && state?.loaded && state?.duration && state.duration > 0 && typeof state?.timePos === 'number') {
       const now = Math.floor(Date.now() / 1000);
       const currentSec = Math.floor(state.timePos);
       const durationSec = Math.floor(state.duration);
@@ -198,7 +201,7 @@ class DiscordRpcManager {
     this.lastState = null;
     if (this.connected && this.client) {
       try {
-        this.client.request('SET_ACTIVITY', { pid: process.pid }).catch(() => {});
+        this.client.request('SET_ACTIVITY', { pid: process.pid, activity: null }).catch(() => {});
       } catch {
         // ignore
       }

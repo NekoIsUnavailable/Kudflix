@@ -26,6 +26,7 @@ declare global {
     seeking: boolean;
     eof: boolean;
     loaded: boolean;
+    videoReady: boolean;
     error: string | null;
     tracks: MpvTrack[];
     audioId: number | null;
@@ -123,6 +124,11 @@ declare global {
       probeTracks: (videoPath: string) => Promise<{ audio: ProbeTrack[]; subtitles: ProbeTrack[] }>;
       findSubtitleFiles: (videoPath: string) => Promise<ExternalSubtitleFile[]>;
       selectSubtitleFile: () => Promise<string | null>;
+      saveTextFile: (payload: {
+        content: string;
+        defaultPath?: string;
+        filters?: { name: string; extensions: string[] }[];
+      }) => Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>;
       setDiscordRpcEnabled: (enabled: boolean) => Promise<{ ok: boolean }>;
       setDiscordRpcClientId: (clientId: string) => Promise<{ ok: boolean }>;
       setDiscordRpcActivityStyle?: (style: 'media' | 'watching' | 'playing') => Promise<{ ok: boolean }>;
@@ -144,6 +150,14 @@ declare global {
       playerExit: (payload: PlayerExitPayload | null) => Promise<{ ok: boolean }>;
       onPlayerState: (callback: (state: PlayerState) => void) => () => void;
       onPlayerFullscreen: (callback: (fullscreen: boolean) => void) => () => void;
+      onPlayerRequestExit: (callback: () => void) => () => void;
+      windowMinimize: () => Promise<void>;
+      windowToggleMaximize: () => Promise<boolean>;
+      windowClose: () => Promise<void>;
+      windowState: () => Promise<{ maximized: boolean; fullscreen: boolean }>;
+      onWindowMaximized: (callback: (maximized: boolean) => void) => () => void;
+      windowDragStart: () => Promise<void>;
+      windowDragEnd: () => Promise<void>;
     }
   }
 }

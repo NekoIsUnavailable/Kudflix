@@ -64,7 +64,8 @@ export function pruneRemovedPaths(removedPaths: string[]) {
     for (const profile of profiles) {
       const progKey = `netflix_progress_${profile.id}`;
       const countKey = `netflix_playcounts_${profile.id}`;
-      for (const key of [progKey, countKey]) {
+      const lastWatchedKey = `netflix_lastwatched_${profile.id}`;
+      for (const key of [progKey, countKey, lastWatchedKey]) {
         const raw = localStorage.getItem(key);
         if (!raw) continue;
         const data = JSON.parse(raw) as Record<string, number>;

@@ -41,7 +41,7 @@ export function ProfileImageCropModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-black/90 p-4">
+    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-black/90 p-4" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       <div className="w-full max-w-lg bg-[#181818] rounded-xl border border-gray-700 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800">
           <h2 className="text-lg font-bold text-white">Crop profile photo</h2>

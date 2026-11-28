@@ -1,7 +1,7 @@
 import type { LocalFile } from '../components/NetflixUI';
 import { resolveEpisodeNumbers } from './episodeParsing';
 import { basenameFromPath, cleanTitle, parseFilenameMeta, parseSeriesFolderName } from './metadata';
-import { getMediaOverride, isTmdbDisabled } from './mediaOverrides';
+import { getInheritedMediaOverride, isTmdbDisabled } from './mediaOverrides';
 import { runWithConcurrency } from './concurrency';
 import { getActiveTmdbApiKey } from './settings';
 import { searchAniList, fetchAniListById, getAniListCache, cleanAnimeQuery } from './anilist';
@@ -162,11 +162,11 @@ export function cacheKey(opts: TMDBLookupOptions): string {
 }
 
 export function getTMDBLookupOptions(video: LocalFile): TMDBLookupOptions {
-  const override = getMediaOverride(video.path);
+  const override = getInheritedMediaOverride(video.path);
   const mediaType: 'movie' | 'tv' =
     video.isFolder || video.category === 'tv' ? 'tv' : 'movie';
 
-  const overrideId = override?.tmdbId?.trim();
+  const overrideId = override?.provider !== 'anilist' ? override?.tmdbId?.trim() : '';
   const parsedId = overrideId ? Number.parseInt(overrideId, 10) : NaN;
   if (Number.isFinite(parsedId) && parsedId > 0) {
     return { tmdbId: parsedId, title: '', mediaType };
@@ -245,9 +245,11 @@ export function getCachedLookup(opts: TMDBLookupOptions): TMDBResult | null | un
 }
 
 export function isAniListVideo(video: LocalFile): boolean {
-  const override = getMediaOverride(video.path);
-  if (override?.provider === 'anilist' || Boolean(override?.anilistId)) return true;
-  if (override?.provider === 'tmdb' || Boolean(override?.tmdbId)) return false;
+  const override = getInheritedMediaOverride(video.path);
+  if (override?.provider === 'anilist') return true;
+  if (override?.provider === 'tmdb') return false;
+  if (override?.anilistId && !override?.tmdbId) return true;
+  if (override?.tmdbId) return false;
   if (video.category === 'anime') return true;
   const text = `${video.name} ${video.relativePath || ''}`;
   return /\[(?:SubsPlease|Erai-raws|Judas|HorribleSubs|ASW|Commie|PuyaSubs|Golumpa|SallySubs)\]/i.test(text);
@@ -255,7 +257,7 @@ export function isAniListVideo(video: LocalFile): boolean {
 
 export function getCachedForVideo(video: LocalFile): TMDBResult | null | undefined {
   if (isAniListVideo(video)) {
-    const override = getMediaOverride(video.path);
+    const override = getInheritedMediaOverride(video.path);
     const parsedAniListId = override?.anilistId ? Number.parseInt(override.anilistId, 10) : NaN;
     const cache = getAniListCache();
     if (Number.isFinite(parsedAniListId) && parsedAniListId > 0) {
@@ -280,7 +282,7 @@ export function getCached(title: string): TMDBResult | null {
 export async function getTMDBMetadataForVideo(video: LocalFile): Promise<TMDBResult | null> {
   if (isTmdbDisabled(video)) return null;
   if (isAniListVideo(video)) {
-    const override = getMediaOverride(video.path);
+    const override = getInheritedMediaOverride(video.path);
     const parsedAniListId = override?.anilistId ? Number.parseInt(override.anilistId, 10) : NaN;
     if (Number.isFinite(parsedAniListId) && parsedAniListId > 0) {
       return fetchAniListById(parsedAniListId);

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { findSeriesResumeEpisode, loadLastWatched } from './utils/seriesResume';
 import {
   enrichLibraryInBackground,
   mergeEnrichedFiles,
@@ -110,6 +111,7 @@ export default function App() {
   const [showHistory, setShowHistory] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'library' | 'personalization' | 'profiles' | 'advanced'>('general');
   const [settings, setSettings] = useState(loadSettings);
+  const [headerIconUrl, setHeaderIconUrl] = useState<string | null>(kudLogo);
 
   const enrichGenRef = useRef(0);
   const tmdbPrefetchGenRef = useRef(0);
@@ -255,7 +257,7 @@ export default function App() {
 
     saveSettings(settings);
     setTvParentFolders(settings.tvParentFolders);
-    window.electronAPI?.setAppIcon?.('default');
+    window.electronAPI?.setAppIcon?.(settings.appIcon ?? 'default');
     window.electronAPI?.setDiscordRpcEnabled?.(settings.discordRpcEnabled ?? true);
     window.electronAPI?.setDiscordRpcActivityStyle?.(settings.discordActivityStyle ?? 'watching');
   }, [settings]);
@@ -265,6 +267,17 @@ export default function App() {
       setActiveTab('home');
     }
   }, [settings.watchOnlineNav, activeTab]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const variant = settings.appIcon ?? 'default';
+    void window.electronAPI?.getAppIconPath?.(variant).then((url) => {
+      if (!cancelled) setHeaderIconUrl(url || kudLogo);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.appIcon]);
 
   useEffect(() => {
     window.electronAPI?.updateLibraryWatch?.([
@@ -294,12 +307,6 @@ export default function App() {
     saveMediaOverride(path, override);
     setOverrideTick((t) => t + 1);
 
-    const affectsTmdb =
-      'tmdbId' in override ||
-      'title' in override ||
-      'year' in override ||
-      'disableTmdb' in override;
-
     setFiles((prev) =>
       prev.map((f) => {
         if (f.path !== path) return f;
@@ -316,7 +323,8 @@ export default function App() {
       return updated;
     });
 
-    if (affectsTmdb) setTmdbCacheTick((t) => t + 1);
+    invalidateTmdbSession();
+    setTmdbCacheTick((t) => t + 1);
   };
 
   const handleResetVideo = (path: string) => {
@@ -536,7 +544,17 @@ export default function App() {
   };
 
   const handlePlayVideo = (video: LocalFile, opts?: { startAt?: 'progress' | 'beginning' }) => {
-    const target = resolvePlayTarget(video);
+    // A series without a set resume episode plays where you left off: the last
+    // episode you watched (at its saved position), or the next one if finished.
+    const seriesResume =
+      video.isFolder && !video.resumeEpisode
+        ? findSeriesResumeEpisode(
+            video,
+            JSON.parse(localStorage.getItem(`netflix_progress_${activeProfile}`) || '{}'),
+            activeProfile,
+          )
+        : null;
+    const target = seriesResume ?? resolvePlayTarget(video);
     if (activeProfile) {
       const counts = JSON.parse(localStorage.getItem(`netflix_playcounts_${activeProfile}`) || '{}');
       counts[target.path] = (counts[target.path] || 0) + 1;
@@ -698,8 +716,9 @@ export default function App() {
     const playCounts = JSON.parse(localStorage.getItem(`netflix_playcounts_${activeProfile}`) || '{}');
     const top10 = buildTop10(movies, shows, playCounts, folders);
     const continueWatchingMovies = buildContinueWatchingMovies(movies, progresses);
-    const continueWatchingTv = buildContinueWatchingSeries(shows, progresses, folders);
-    const continueWatchingAll = buildContinueWatchingAll(movies, shows, progresses, folders);
+    const lastWatched = loadLastWatched(activeProfile);
+    const continueWatchingTv = buildContinueWatchingSeries(shows, progresses, folders, lastWatched);
+    const continueWatchingAll = buildContinueWatchingAll(movies, shows, progresses, folders, lastWatched);
     const movieGenreRows = buildGenreRows(movies);
     const tvGenreRows = buildGenreRows(folders);
     const searchCatalog = buildSearchCatalog(movies, folders);
@@ -734,12 +753,14 @@ export default function App() {
 
   useEffect(() => {
     if (!activeProfile) return;
+    if (loading || librarySyncing) return;
+    if (hasLibrary && files.length === 0) return;
     const valid = new Set([
       ...movies.map((m) => m.path),
       ...folders.map((f) => f.path),
     ]);
     pruneLists(activeProfile, valid);
-  }, [activeProfile, movies, folders]);
+  }, [activeProfile, movies, folders, files.length, loading, librarySyncing, hasLibrary]);
 
   // Dynamic Hero Banner
   const [featuredIndex, setFeaturedIndex] = useState(0);
@@ -858,7 +879,9 @@ export default function App() {
             >
               <div className="flex items-center gap-8" style={{ WebkitAppRegion: 'no-drag' } as any}>
                 <div className="flex items-center gap-2.5 pointer-events-auto">
-                  <img src={kudLogo} alt="Logo" className="w-7 h-7 rounded-md object-cover shadow-sm drop-shadow-md" />
+                  {!settings.hideHeaderIcon && (
+                    <img src={headerIconUrl || kudLogo} alt="" className="w-7 h-7 rounded-md object-cover shadow-sm drop-shadow-md" />
+                  )}
                   <h1 className="text-accent font-black text-2xl tracking-tighter shadow-black drop-shadow-md">{settings.appName}</h1>
                 </div>
                 <ul className="hidden md:flex items-center gap-5 text-sm font-semibold text-gray-200 pointer-events-auto">
@@ -866,24 +889,16 @@ export default function App() {
                   <li onClick={() => { setShowSearch(false); setShowHistory(false); setActiveTab('tv'); }} className={`drop-shadow-md cursor-pointer transition ${activeTab === 'tv' && !showSearch && !showHistory ? 'text-white' : 'hover:text-gray-300'}`}>TV Shows</li>
                   <li onClick={() => { setShowSearch(false); setShowHistory(false); setActiveTab('movies'); }} className={`drop-shadow-md cursor-pointer transition ${activeTab === 'movies' && !showSearch && !showHistory ? 'text-white' : 'hover:text-gray-300'}`}>Movies</li>
                   {settings.watchOnlineNav !== 'hidden' && (
-                    <li>
+                    <li
+                      onClick={() => { setShowSearch(false); setShowHistory(false); setActiveTab('online'); }}
+                      className={`drop-shadow-md cursor-pointer transition ${activeTab === 'online' && !showSearch && !showHistory ? 'text-white' : 'hover:text-gray-300'}`}
+                      aria-label={settings.watchOnlineNav === 'icon' ? 'Watch Online' : undefined}
+                      title={settings.watchOnlineNav === 'icon' ? 'Watch Online' : undefined}
+                    >
                       {settings.watchOnlineNav === 'icon' ? (
-                        <button
-                          type="button"
-                          onClick={() => { setShowSearch(false); setShowHistory(false); setActiveTab('online'); }}
-                          className={`flex items-center p-0.5 rounded-md transition ${activeTab === 'online' && !showSearch && !showHistory ? 'text-white' : 'text-gray-200 hover:text-gray-300'}`}
-                          aria-label="Watch Online"
-                          title="Watch Online"
-                        >
-                          <WatchOnlineIcon className="w-5 h-5" />
-                        </button>
+                        <WatchOnlineIcon className="w-5 h-5" />
                       ) : (
-                        <span
-                          onClick={() => { setShowSearch(false); setShowHistory(false); setActiveTab('online'); }}
-                          className={`drop-shadow-md cursor-pointer transition ${activeTab === 'online' && !showSearch && !showHistory ? 'text-white' : 'hover:text-gray-300'}`}
-                        >
-                          Watch Online
-                        </span>
+                        'Watch Online'
                       )}
                     </li>
                   )}
@@ -1218,30 +1233,6 @@ export default function App() {
         />
       )}
 
-      {/* Backdrop while the player windows sit on top; the top strip stays draggable */}
-      {playingVideo && (
-        <div className="fixed inset-0 z-[1000] bg-black">
-          <div
-            className="h-8 flex items-center justify-between px-4 text-xs text-white/50 truncate pr-40"
-            style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-          >
-            <span className="truncate">{settings.appName} · {playingVideo.meta?.title || playingVideo.name}</span>
-            <button
-              onClick={() => {
-                window.electronAPI?.playerExit?.({
-                  path: playingVideo.path,
-                  position: 0,
-                  duration: 0,
-                });
-              }}
-              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-              className="ml-4 shrink-0 text-white/70 hover:text-white px-2 py-0.5 rounded hover:bg-white/10 text-xs transition cursor-pointer"
-            >
-              ← Back
-            </button>
-          </div>
-        </div>
-      )}
         </>
       )}
 

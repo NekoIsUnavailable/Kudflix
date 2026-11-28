@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { LocalFile } from '../components/NetflixUI';
-import { getMediaOverride, isTmdbDisabled } from '../utils/mediaOverrides';
+import { isTmdbDisabled, metadataSourceKey } from '../utils/mediaOverrides';
 import {
   fetchTMDBDetailsForVideo,
   getCachedForVideo,
@@ -37,6 +37,7 @@ export function useTMDBDetails(video: LocalFile | null | undefined): TMDBResult 
       }
 
       if (cached === undefined) {
+        if (!cancelled) setTmdb(null);
         const searchResult = await getTMDBMetadataForVideo(video);
         if (cancelled) return;
         if (!searchResult) {
@@ -67,7 +68,7 @@ export function useTMDBDetails(video: LocalFile | null | undefined): TMDBResult 
     video?.meta?.title,
     video?.meta?.year,
     video?.tmdbDisabled,
-    getMediaOverride(video?.path ?? '')?.tmdbId,
+    metadataSourceKey(video?.path),
     disabled,
   ]);
 

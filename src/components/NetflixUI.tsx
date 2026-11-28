@@ -619,6 +619,10 @@ export function DetailModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         className="fixed inset-0 z-[200] bg-black/80 flex flex-col items-center pt-10 px-4 overflow-y-auto"
+        // The navbar's window-drag region sits under this dialog; drag regions
+        // ignore stacking, so without this the top of the close button (and
+        // anything else up there) gets swallowed as a window drag.
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         onClick={onClose}
       >
         <motion.div 
@@ -1221,7 +1225,7 @@ export function VideoCard({
             }
             style={{ transformOrigin: isGrid ? 'center center' : 'bottom center' }}
           >
-            <div className="w-full aspect-video relative cursor-pointer" onClick={(e) => { e.stopPropagation(); onPlay(playTarget); }}>
+            <div className="w-full aspect-video relative cursor-pointer" onClick={(e) => { e.stopPropagation(); onPlay(video.isFolder ? video : playTarget); }}>
               {useStaticPreview ? (
                 (!useLocalOnly && tmdb?.backdrop) || video.thumbnail ? (
                   <img
@@ -1263,7 +1267,7 @@ export function VideoCard({
             <div className="p-4 flex flex-col gap-3">
               <div className="flex justify-between items-center">
                 <div className="flex gap-2">
-                  <button onClick={(e) => { e.stopPropagation(); onPlay(playTarget); }} className="w-8 h-8 bg-white rounded-full flex items-center justify-center hover:bg-gray-200 transition">
+                  <button onClick={(e) => { e.stopPropagation(); onPlay(video.isFolder ? video : playTarget); }} className="w-8 h-8 bg-white rounded-full flex items-center justify-center hover:bg-gray-200 transition">
                     <Play className="w-4 h-4 fill-black text-black ml-0.5" />
                   </button>
                   <VideoCardListButton

@@ -29,6 +29,33 @@ export function getMediaOverride(path: string): MediaOverride | undefined {
   return loadAll()[path];
 }
 
+function normalizePathKey(p: string): string {
+  return p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+}
+
+/** Override on this path, or the nearest parent folder that has one (series → episodes). */
+export function getInheritedMediaOverride(path: string): MediaOverride | undefined {
+  if (!path) return undefined;
+  const all = loadAll();
+  const byNorm = new Map(Object.entries(all).map(([key, value]) => [normalizePathKey(key), value]));
+  let current = path;
+  while (current) {
+    const found = byNorm.get(normalizePathKey(current));
+    if (found) return found;
+    const trimmed = current.replace(/[/\\]+$/, '');
+    const cut = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'));
+    if (cut <= 0) break;
+    current = trimmed.slice(0, cut);
+  }
+  return undefined;
+}
+
+export function metadataSourceKey(path: string | undefined): string {
+  if (!path) return '';
+  const o = getInheritedMediaOverride(path);
+  return `${o?.provider ?? ''}|${o?.tmdbId ?? ''}|${o?.anilistId ?? ''}|${o?.disableTmdb ? '1' : '0'}`;
+}
+
 export function saveMediaOverride(path: string, override: MediaOverride): void {
   const all = loadAll();
   const merged = { ...all[path], ...override };
@@ -61,7 +88,7 @@ export function clearMediaOverride(path: string): void {
 
 export function isTmdbDisabled(video: Pick<LocalFile, 'path'> | null | undefined): boolean {
   if (!video) return false;
-  return getMediaOverride(video.path)?.disableTmdb === true;
+  return getInheritedMediaOverride(video.path)?.disableTmdb === true;
 }
 
 export function applyMediaOverride(file: LocalFile): LocalFile {

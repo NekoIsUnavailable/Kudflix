@@ -1,3 +1,5 @@
+import { recordLastWatched } from './seriesResume';
+
 export type SubtitlePref =
   | { type: 'off' }
   | { type: 'embedded'; id: number }
@@ -177,12 +179,9 @@ export function loadPlayerVolume(): { volume: number; muted: boolean } {
 
 export function savePlayerVolume(volume: number, muted: boolean) {
   const v = clampPlayerVolume(volume);
-  if (v > PLAYER_VOLUME_REFERENCE) {
-    setBoostSessionFlag(true);
-  } else {
-    setBoostSessionFlag(false);
-    localStorage.setItem(VOLUME_KEY, String(v));
-  }
+  localStorage.setItem(VOLUME_KEY, String(v));
+  if (v > PLAYER_VOLUME_REFERENCE) setBoostSessionFlag(true);
+  else setBoostSessionFlag(false);
   localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
 }
 
@@ -191,6 +190,8 @@ export function saveProgress(profileId: string, videoPath: string, position: num
   const progress = readJson<Record<string, number>>(key, {});
   progress[videoPath] = position;
   localStorage.setItem(key, JSON.stringify(progress));
+  // Series Play buttons resume the most recently watched episode.
+  recordLastWatched(profileId, videoPath);
 }
 
 export function samePath(a?: string | null, b?: string | null) {

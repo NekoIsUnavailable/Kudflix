@@ -266,6 +266,32 @@ export async function removeWatchHistoryEntry(profileId: string, entryId: string
   return true;
 }
 
+export function serializeWatchHistoryExport(profileId: string): string {
+  const entries = readList(profileId).map(({ thumbnailKey: _thumb, ...rest }) => rest);
+  return JSON.stringify(
+    {
+      app: 'kudflix',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      entries,
+    },
+    null,
+    2,
+  );
+}
+
+export async function exportWatchHistory(profileId: string): Promise<{ ok: boolean; canceled?: boolean; error?: string }> {
+  const content = serializeWatchHistoryExport(profileId);
+  const day = new Date().toISOString().slice(0, 10);
+  const result = await window.electronAPI?.saveTextFile?.({
+    content,
+    defaultPath: `kudflix-watch-history-${day}.json`,
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (!result) return { ok: false, error: 'Save is not available' };
+  return result;
+}
+
 export async function clearWatchHistory(profileId: string): Promise<void> {
   const list = readList(profileId);
   for (const entry of list) {

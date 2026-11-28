@@ -62,6 +62,8 @@ export function SearchOverlay({
   useEffect(() => {
     inputRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
+      // The player shares this window; its Escape shouldn't close library overlays.
+      if (document.documentElement.classList.contains('playing')) return;
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
